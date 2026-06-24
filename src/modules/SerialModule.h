@@ -9,7 +9,7 @@
 #include <functional>
 
 #if (defined(ARCH_ESP32) || defined(ARCH_NRF52) || defined(ARCH_RP2040) || defined(ARCH_STM32WL)) &&                             \
-    !defined(CONFIG_IDF_TARGET_ESP32S2) && !defined(CONFIG_IDF_TARGET_ESP32C3)
+    !defined(CONFIG_IDF_TARGET_ESP32S2)
 
 class SerialModule : public StreamAPI, private concurrency::OSThread
 {
@@ -32,6 +32,20 @@ class SerialModule : public StreamAPI, private concurrency::OSThread
     uint32_t getBaudRate();
     void sendTelemetry(meshtastic_Telemetry m);
     void processWXSerial();
+
+    // MESH_BRIDGE mode: forward an encrypted MeshPacket over UART (called from Router::send)
+    void bridgeSend(const meshtastic_MeshPacket *mp);
+
+    // MESH_BRIDGE frame reader state machine
+    enum BridgeRxState {
+        BRIDGE_WAIT_MARKER,
+        BRIDGE_WAIT_LENGTH,
+        BRIDGE_WAIT_DATA
+    };
+    BridgeRxState bridgeRxState = BRIDGE_WAIT_MARKER;
+    uint8_t bridgeRxBuf[512];
+    size_t bridgeRxPtr = 0;
+    uint16_t bridgeExpectedLen = 0;
 };
 
 extern SerialModule *serialModule;

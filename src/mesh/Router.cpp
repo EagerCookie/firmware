@@ -15,6 +15,10 @@
 #if !MESHTASTIC_EXCLUDE_MQTT
 #include "mqtt/MQTT.h"
 #endif
+#if (defined(ARCH_ESP32) || defined(ARCH_NRF52) || defined(ARCH_RP2040) || defined(ARCH_STM32WL)) &&                             \
+    !defined(CONFIG_IDF_TARGET_ESP32S2)
+#include "modules/SerialModule.h"
+#endif
 #include "Default.h"
 #if ARCH_PORTDUINO
 #include "Throttle.h"
@@ -386,6 +390,12 @@ ErrorCode Router::send(meshtastic_MeshPacket *p)
         udpHandler->onSend(const_cast<meshtastic_MeshPacket *>(p));
     }
 #endif
+
+    // Serial bridge: forward mesh packets over UART (same pattern as UDP multicast)
+    if (serialModule && moduleConfig.serial.enabled &&
+        moduleConfig.serial.mode == meshtastic_ModuleConfig_SerialConfig_Serial_Mode_MESH_BRIDGE) {
+        serialModule->bridgeSend(p);
+    }
 
     assert(iface); // This should have been detected already in sendLocal (or we just received a packet from outside)
     return iface->send(p);

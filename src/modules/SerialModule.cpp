@@ -50,7 +50,7 @@
 #endif
 
 #if (defined(ARCH_ESP32) || defined(ARCH_NRF52) || defined(ARCH_RP2040) || defined(ARCH_STM32WL)) &&                             \
-    !defined(CONFIG_IDF_TARGET_ESP32S2) && !defined(CONFIG_IDF_TARGET_ESP32C3)
+    !defined(CONFIG_IDF_TARGET_ESP32S2)
 
 #define RX_BUFFER 256
 #define TIMEOUT 250
@@ -116,6 +116,10 @@ SerialModuleRadio::SerialModuleRadio() : MeshModule("SerialModuleRadio")
     case meshtastic_ModuleConfig_SerialConfig_Serial_Mode_NMEA:
     case meshtastic_ModuleConfig_SerialConfig_Serial_Mode_CALTOPO:
         ourPortNum = meshtastic_PortNum_POSITION_APP;
+        break;
+    // MESH_BRIDGE: use SERIAL_APP port; actual forwarding is handled by bridgeSend()/runOnce()
+    case meshtastic_ModuleConfig_SerialConfig_Serial_Mode_MESH_BRIDGE:
+        ourPortNum = meshtastic_PortNum_SERIAL_APP;
         break;
     default:
         ourPortNum = meshtastic_PortNum_SERIAL_APP;
@@ -273,6 +277,73 @@ int32_t SerialModule::runOnce()
                 }
             }
 #endif
+            else if (moduleConfig.serial.mode == meshtastic_ModuleConfig_SerialConfig_Serial_Mode_MESH_BRIDGE) {
+                // MESH_BRIDGE: read framed MeshPackets from UART and inject into mesh
+                while (serialPrint->available() > 0) {
+                    uint8_t byte = serialPrint->read();
+
+                    switch (bridgeRxState) {
+                    case BRIDGE_WAIT_MARKER:
+                        if (byte == BRIDGE_START_MARKER) {
+                            bridgeRxState = BRIDGE_WAIT_LENGTH;
+                            bridgeRxPtr = 0;
+                            bridgeExpectedLen = 0;
+                        }
+                        break;
+
+                    case BRIDGE_WAIT_LENGTH:
+                        bridgeRxBuf[bridgeRxPtr++] = byte;
+                        if (bridgeRxPtr >= 2) {
+                            bridgeExpectedLen = (bridgeRxBuf[0] << 8) | bridgeRxBuf[1];
+                            if (bridgeExpectedLen == 0 || bridgeExpectedLen > sizeof(bridgeRxBuf)) {
+                                LOG_WARN("Serial bridge: invalid frame length %u, resyncing", bridgeExpectedLen);
+                                bridgeRxState = BRIDGE_WAIT_MARKER;
+                                bridgeRxPtr = 0;
+                            } else {
+                                bridgeRxState = BRIDGE_WAIT_DATA;
+                                bridgeRxPtr = 0;
+                            }
+                        }
+                        break;
+
+                    case BRIDGE_WAIT_DATA:
+                        bridgeRxBuf[bridgeRxPtr++] = byte;
+                        if (bridgeRxPtr >= bridgeExpectedLen) {
+                            // Complete frame received — decode and inject
+                            meshtastic_MeshPacket mp = meshtastic_MeshPacket_init_zero;
+                            bool decoded = pb_decode_from_bytes(bridgeRxBuf, bridgeRxPtr,
+                                                                &meshtastic_MeshPacket_msg, &mp);
+
+                            bridgeRxState = BRIDGE_WAIT_MARKER;
+                            bridgeRxPtr = 0;
+
+                            // Accept both encrypted (production) and decoded (debug) packets
+                            if (decoded && (mp.which_payload_variant == meshtastic_MeshPacket_encrypted_tag ||
+                                            mp.which_payload_variant == meshtastic_MeshPacket_decoded_tag)) {
+                                // Anti-spoof: drop packets claiming to be from this node
+                                if (isFromUs(&mp)) {
+                                    LOG_WARN("Serial bridge: dropping spoofed local packet from=0x%x", mp.from);
+                                    break;
+                                }
+                                // Mark transport mechanism to prevent loopback
+                                mp.transport_mechanism =
+                                    meshtastic_MeshPacket_TransportMechanism_TRANSPORT_SERIAL_BRIDGE;
+
+                                UniquePacketPoolPacket p = packetPool.allocUniqueCopy(mp);
+                                p->rx_snr = 0;
+                                p->rx_rssi = 0;
+                                router->enqueueReceivedMessage(p.release());
+
+                                LOG_DEBUG("Serial bridge: received packet id=%u from=0x%x to=0x%x (%u bytes)",
+                                          mp.id, mp.from, mp.to, bridgeExpectedLen);
+                            } else {
+                                LOG_WARN("Serial bridge: failed to decode MeshPacket (%u bytes)", bridgeExpectedLen);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             else {
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
                 while (Serial1.available()) {
@@ -323,6 +394,45 @@ void SerialModule::sendTelemetry(meshtastic_Telemetry m)
     service->sendToMesh(p, RX_SRC_LOCAL, true);
 }
 
+#define BRIDGE_START_MARKER 0xAA
+
+/**
+ * MESH_BRIDGE mode: forward an encrypted MeshPacket over UART.
+ * Called from Router::send() whenever a packet is transmitted over LoRa.
+ *
+ * Framing: [0xAA] [2-byte length BE] [pb_encode(MeshPacket)]
+ *
+ * Anti-loopback: packets that arrived via serial bridge are NOT forwarded back.
+ */
+void SerialModule::bridgeSend(const meshtastic_MeshPacket *mp)
+{
+    // Anti-loopback — don't send packets that arrived via serial bridge back over serial
+    if (mp->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_SERIAL_BRIDGE) {
+        LOG_DEBUG("Serial bridge: skipping loopback packet id=%u", mp->id);
+        return;
+    }
+
+    if (!serialPrint) {
+        return;
+    }
+
+    uint8_t buffer[512];
+    size_t len = pb_encode_to_bytes(buffer, sizeof(buffer), &meshtastic_MeshPacket_msg, mp);
+
+    if (len == 0 || len > 512) {
+        LOG_ERROR("Serial bridge: pb_encode_to_bytes failed, len=%u", len);
+        return;
+    }
+
+    // Write framed packet to UART
+    serialPrint->write(BRIDGE_START_MARKER);
+    serialPrint->write((len >> 8) & 0xFF); // length hi
+    serialPrint->write(len & 0xFF);        // length lo
+    serialPrint->write(buffer, len);
+
+    LOG_DEBUG("Serial bridge: forwarded packet id=%u (%u bytes) over UART", mp->id, len);
+}
+
 /**
  * Allocates a new mesh packet for use as a reply to a received packet.
  *
@@ -368,8 +478,11 @@ void SerialModuleRadio::sendPayload(NodeNum dest, bool wantReplies)
 ProcessMessage SerialModuleRadio::handleReceived(const meshtastic_MeshPacket &mp)
 {
     if (moduleConfig.serial.enabled) {
-        if (moduleConfig.serial.mode == meshtastic_ModuleConfig_SerialConfig_Serial_Mode_PROTO) {
-            // in API mode we don't care about stuff from radio.
+        if (moduleConfig.serial.mode == meshtastic_ModuleConfig_SerialConfig_Serial_Mode_PROTO ||
+            moduleConfig.serial.mode == meshtastic_ModuleConfig_SerialConfig_Serial_Mode_MESH_BRIDGE) {
+            // PROTO mode: API-driven, don't output radio packets to serial
+            // MESH_BRIDGE mode: mesh→UART is handled by bridgeSend() in Router::send(),
+            //                   don't output received packets to serial here
             return ProcessMessage::CONTINUE;
         }
 
