@@ -713,6 +713,9 @@ bool checkXeddsaReceivePolicy(meshtastic_MeshPacket *p)
                 return false;
             }
             if (p->xeddsa_signed) {
+                memcpy(p->public_key.bytes, senderKey.bytes, 32);
+                p->public_key.size = 32;
+
                 // Learn this node as a signer, so Balanced and Strict refuse its unsigned identity updates.
                 // A warm-tier key must be re-admitted before setting the signer bit; otherwise that
                 // protection is forgotten as soon as the node is evicted from the hot store.

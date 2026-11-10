@@ -13,6 +13,10 @@
 // this gate keeps a forged one from becoming unauthenticated remote admin if a path ever misses
 // that drop (the external from == 0 report). Relaxing it to a bare `mp.from == 0` check brings
 // back that report's scenario: any setter, up to factory_reset, accepted without credentials.
+//
+// Also pins the HAM signed-admin gate in AdminModule::handleReceivedProtobuf() (src/modules/AdminModule.cpp):
+// when owner.is_licensed is true, cleartext remote admin packets require mp.xeddsa_signed and a
+// verified mp.public_key matching AdminKeys. Dropping that check admits unsigned or unauthorized admin.
 
 #include "MeshTypes.h" // include BEFORE TestUtil.h
 #include "TestUtil.h"
@@ -755,6 +759,74 @@ void test_from0_admin_via_callModules_from_phone_client_is_applied(void)
     TEST_ASSERT_EQUAL_STRING("Phone", config.network.wifi_ssid);
 }
 
+// In HAM mode (owner.is_licensed = true), cleartext packets carrying a verified XEdDSA signature
+// from an authorized admin key are accepted and processed.
+void test_ham_signed_admin_authorized(void)
+{
+    owner.is_licensed = true;
+    channels.ensureLicensedOperation();
+
+    meshtastic_AdminMessage getResponse = meshtastic_AdminMessage_init_zero;
+    admin->setPassKey(&getResponse);
+
+    meshtastic_AdminMessage m;
+    meshtastic_MeshPacket mp = makeRemoteSetOwner("HAM_Owner", getResponse.session_passkey.bytes, 8, m);
+    mp.pki_encrypted = false;
+    mp.xeddsa_signed = true;
+
+    admin->handleReceivedProtobuf(mp, &m);
+    admin->drainReply();
+
+    TEST_ASSERT_EQUAL_STRING("HAM_Owner", owner.long_name);
+}
+
+// In HAM mode, an unsigned packet must be rejected even if it carries an authorized admin's nodenum.
+void test_ham_unsigned_admin_rejected(void)
+{
+    owner.is_licensed = true;
+    channels.ensureLicensedOperation();
+
+    meshtastic_AdminMessage getResponse = meshtastic_AdminMessage_init_zero;
+    admin->setPassKey(&getResponse);
+
+    meshtastic_AdminMessage m;
+    meshtastic_MeshPacket mp = makeRemoteSetOwner("Attacker", getResponse.session_passkey.bytes, 8, m);
+    mp.pki_encrypted = false;
+    mp.xeddsa_signed = false;
+
+    admin->handleReceivedProtobuf(mp, &m);
+    meshtastic_MeshPacket *reply = admin->drainReply();
+
+    TEST_ASSERT_EQUAL_STRING("Original", owner.long_name);
+    TEST_ASSERT_NOT_NULL(reply);
+    TEST_ASSERT_EQUAL_INT(meshtastic_Routing_Error_NOT_AUTHORIZED, reply->decoded.routing_error);
+    packetPool.release(reply);
+}
+
+// In HAM mode, a signed packet whose public key is not in AdminKeys must be rejected.
+void test_ham_signed_unauthorized_key_rejected(void)
+{
+    owner.is_licensed = true;
+    channels.ensureLicensedOperation();
+
+    meshtastic_AdminMessage getResponse = meshtastic_AdminMessage_init_zero;
+    admin->setPassKey(&getResponse);
+
+    meshtastic_AdminMessage m;
+    meshtastic_MeshPacket mp = makeRemoteSetOwner("Attacker", getResponse.session_passkey.bytes, 8, m);
+    mp.pki_encrypted = false;
+    mp.xeddsa_signed = true;
+    memset(mp.public_key.bytes, 0xEE, 32);
+
+    admin->handleReceivedProtobuf(mp, &m);
+    meshtastic_MeshPacket *reply = admin->drainReply();
+
+    TEST_ASSERT_EQUAL_STRING("Original", owner.long_name);
+    TEST_ASSERT_NOT_NULL(reply);
+    TEST_ASSERT_EQUAL_INT(meshtastic_Routing_Error_ADMIN_PUBLIC_KEY_UNAUTHORIZED, reply->decoded.routing_error);
+    packetPool.release(reply);
+}
+
 #endif // !(MESHTASTIC_EXCLUDE_PKI)
 
 void setup()
@@ -794,6 +866,9 @@ void setup()
     RUN_TEST(test_from0_admin_with_another_packets_context_is_dropped);
     RUN_TEST(test_from0_admin_via_callModules_from_radio_is_dropped);
     RUN_TEST(test_from0_admin_via_callModules_from_phone_client_is_applied);
+    RUN_TEST(test_ham_signed_admin_authorized);
+    RUN_TEST(test_ham_unsigned_admin_rejected);
+    RUN_TEST(test_ham_signed_unauthorized_key_rejected);
 #endif
     exit(UNITY_END());
 }

@@ -193,9 +193,9 @@ bool AdminModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshta
             myReply = allocErrorResponse(meshtastic_Routing_Error_NOT_AUTHORIZED, &mp);
             return handled;
         }
-    } else if (mp.pki_encrypted) {
+    } else if (mp.pki_encrypted || (owner.is_licensed && mp.xeddsa_signed)) {
         if (AdminKeys::isAuthorized(mp.public_key.bytes)) {
-            LOG_INFO("PKC admin payload with authorized sender key");
+            LOG_INFO("%s admin payload with authorized sender key", mp.pki_encrypted ? "PKC" : "Signed HAM");
 
             // Note: PKC admin does NOT automatically authorize the
             // originating local PhoneAPI connection for content
