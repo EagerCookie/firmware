@@ -7,24 +7,36 @@ static const uint8_t TX = 21;
 static const uint8_t RX = 20;
 
 static const uint8_t SDA = 8;
-static const uint8_t SCL = 9;
+static const uint8_t SCL = 9; // Strapping pin (BOOT): при старте/сбросе должен быть HIGH (внутренняя подтяжка/свободен) для обычной загрузки из SPI Flash; LOW = режим прошивки (Download)
 
-static const uint8_t SS = 7;
-static const uint8_t MOSI = 6;
-static const uint8_t MISO = 5;
-static const uint8_t SCK = 4;
+// Единые номера пинов SPI / LoRa (число задается один раз для совместимости с C, C++ и #if)
+#define PIN_LORA_CS 7   // NSS
+#define PIN_LORA_RST 10 // RESET
+#define PIN_LORA_DIO0 0 // DIO0 (interrupt)
+#define PIN_LORA_MOSI 6
+#define PIN_LORA_MISO 5
+#define PIN_LORA_SCK 4
+
+static const uint8_t SS = PIN_LORA_CS;
+static const uint8_t MOSI = PIN_LORA_MOSI;
+static const uint8_t MISO = PIN_LORA_MISO;
+static const uint8_t SCK = PIN_LORA_SCK;
 
 // LoRa SX1278 specific pins
-static const uint8_t LORA_CS = 7;      // NSS
-static const uint8_t LORA_RST = 10;    // RESET
-static const uint8_t LORA_DIO0 = 0;    // DIO0 (interrupt)
-static const uint8_t LORA_MOSI = 6;
-static const uint8_t LORA_MISO = 5;
-static const uint8_t LORA_SCK = 4;
+static const uint8_t LORA_CS = PIN_LORA_CS;
+static const uint8_t LORA_RST = PIN_LORA_RST;
+static const uint8_t LORA_DIO0 = PIN_LORA_DIO0;
+static const uint8_t LORA_MOSI = PIN_LORA_MOSI;
+static const uint8_t LORA_MISO = PIN_LORA_MISO;
+static const uint8_t LORA_SCK = PIN_LORA_SCK;
 
-static const uint8_t A0 = 0;
-static const uint8_t A1 = 1;
-static const uint8_t A2 = 2;
-static const uint8_t A3 = 3;
+// Пины АЦП и контроля питания (число задается один раз для C, C++ и #if в variant.h)
+#define PIN_BATTERY_ADC 1    // GPIO1 (ADC1_CH1)
+#define PIN_EXT_PWR_DETECT 3 // GPIO3
+
+static const uint8_t A0 = PIN_LORA_DIO0; // GPIO0 (общий с LORA_DIO0)
+static const uint8_t A1 = PIN_BATTERY_ADC;
+static const uint8_t A2 = 2; // Strapping pin (GPIO2): при старте/сбросе должен быть HIGH или свободен (не тянуть к GND) для нормальной загрузки из SPI Flash
+static const uint8_t A3 = PIN_EXT_PWR_DETECT;
 
 #endif /* Pins_Arduino_h */

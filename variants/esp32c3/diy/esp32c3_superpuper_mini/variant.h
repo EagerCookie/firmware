@@ -22,8 +22,21 @@ extern "C" {
 // #define NO_GPS
 
 // #define MESHTASTIC_EXCLUDE_SERIAL 0
-// Button
-#define BUTTON_PIN (9)
+// Button (снята с GPIO9, так как GPIO9 - strapping pin BOOT/SCL)
+// #define BUTTON_PIN (9)
+
+// Battery & External Power Detection
+// BATTERY_PIN (GPIO1, ADC1_CH1): макс. допустимое напряжение на пине 3.3V (рабочий диапазон АЦП до ~2.5V), нужен делитель (напр. 100k+100k)
+#define BATTERY_PIN PIN_BATTERY_ADC
+#define ADC_CHANNEL ADC_CHANNEL_1
+#define ADC_MULTIPLIER 2.0
+
+// EXT_PWR_DETECT (GPIO3): пин работает на вход (INPUT, макс. допустимое напряжение 3.3V - через делитель от 5V VBUS).
+// Логика: HIGH = внешнее питание (режим сна отключен), LOW = питание от АКБ (сон разрешен при активном энергосбережении).
+// Отключает программное определение внешнего питания по порогу напряжения АКБ (в отсутствие BATTERY_PIN плата всегда считает питание внешним).
+#define EXT_PWR_DETECT PIN_EXT_PWR_DETECT
+#define EXT_PWR_DETECT_MODE INPUT //INPUT_PULLDOWN/INPUT_PULLUP
+#define EXT_PWR_DETECT_VALUE HIGH
 
 // LoRa SX1278 configuration
 // Отключаем модули, которые используются в стандартной конфигурации
@@ -36,18 +49,18 @@ extern "C" {
 #define USE_RF95
 
 // SX1278 пины (ваша кастомная конфигурация)
-#define LORA_CS (LORA_CS)           // NSS
-#define LORA_RESET (LORA_RST)       // RESET
-#define LORA_DIO0 (LORA_DIO0)         // DIO0 (RxDone/TxDone interrupt)
-#define LORA_DIO1 RADIOLIB_NC // DIO1 не используется
-#define LORA_RXEN RADIOLIB_NC // Нет контроля приемника
-#define LORA_BUSY RADIOLIB_NC // SX1278 не имеет BUSY пина
-#define LORA_TXEN RADIOLIB_NC // Нет контроля передатчика
+#define LORA_CS PIN_LORA_CS     // NSS
+#define LORA_RESET PIN_LORA_RST // RESET
+#define LORA_DIO0 PIN_LORA_DIO0 // DIO0 (RxDone/TxDone interrupt)
+#define LORA_DIO1 RADIOLIB_NC   // DIO1 не используется
+#define LORA_RXEN RADIOLIB_NC   // Нет контроля приемника
+#define LORA_BUSY RADIOLIB_NC   // SX1278 не имеет BUSY пина
+#define LORA_TXEN RADIOLIB_NC   // Нет контроля передатчика
 
 // SPI пины для SX1278
-#define LORA_SCK (LORA_SCK)
-#define LORA_MISO (LORA_MISO)
-#define LORA_MOSI (LORA_MOSI)
+#define LORA_SCK PIN_LORA_SCK
+#define LORA_MISO PIN_LORA_MISO
+#define LORA_MOSI PIN_LORA_MOSI
 
 // Частота SPI для SX1278 (максимум 10 MHz)
 #define SX127X_SPI_FREQUENCY 10000000
