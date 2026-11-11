@@ -26,7 +26,7 @@ extern "C" {
 // #define BUTTON_PIN (9)
 
 // Battery & External Power Detection
-// BATTERY_PIN (GPIO1, ADC1_CH1): макс. допустимое напряжение на пине 3.3V (рабочий диапазон АЦП до ~2.5V), нужен делитель (напр. 100k+100k)
+// BATTERY_PIN (GPIO1, ADC1_CH1): пин держит до 3.3V, но верхний предел шкалы АЦП ~2.5V (выше ~2.5-2.8V обрезка на 4095) - нужен делитель (напр. 100k+100k -> до 2.1V)
 #define BATTERY_PIN PIN_BATTERY_ADC
 #define ADC_CHANNEL ADC_CHANNEL_1
 #define ADC_MULTIPLIER 2.0

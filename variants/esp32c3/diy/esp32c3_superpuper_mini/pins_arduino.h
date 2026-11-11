@@ -31,7 +31,8 @@ static const uint8_t LORA_MISO = PIN_LORA_MISO;
 static const uint8_t LORA_SCK = PIN_LORA_SCK;
 
 // Пины АЦП и контроля питания (число задается один раз для C, C++ и #if в variant.h)
-#define PIN_BATTERY_ADC 1    // GPIO1 (ADC1_CH1)
+// GPIO1 (ADC1_CH1): макс. на пине 3.3V, но верхний предел шкалы АЦП ~2.5V (выше ~2.5-2.8V показания упираются в 4095 и обрезаются, нужен делитель)
+#define PIN_BATTERY_ADC 1
 #define PIN_EXT_PWR_DETECT 3 // GPIO3
 
 static const uint8_t A0 = PIN_LORA_DIO0; // GPIO0 (общий с LORA_DIO0)
