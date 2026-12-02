@@ -35,6 +35,10 @@ static const uint8_t LORA_SCK = PIN_LORA_SCK;
 #define PIN_BATTERY_ADC 1
 #define PIN_EXT_PWR_DETECT 3 // GPIO3
 
+// Стандартное нижнее напряжение 3100мВ что может недостаточно для питания после LDO dropdown
+#define OCV_ARRAY 4190, 4050, 3990, 3890, 3800, 3720, 3630, 3530, 3420, 3300, 3100
+#define NUM_CELLS 1
+
 static const uint8_t A0 = PIN_LORA_DIO0; // GPIO0 (общий с LORA_DIO0)
 static const uint8_t A1 = PIN_BATTERY_ADC;
 static const uint8_t A2 = 2; // Strapping pin (GPIO2): при старте/сбросе должен быть HIGH или свободен (не тянуть к GND) для нормальной загрузки из SPI Flash
