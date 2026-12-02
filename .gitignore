@@ -7,9 +7,7 @@ web.tar
 
 # ignore vscode IDE settings files
 .vscode/*
-!.vscode/settings.json
 !.vscode/tasks.json
-!.vscode/extensions.json
 *.code-workspace
 
 .idea
@@ -36,7 +34,6 @@ __pycache__
 venv/
 .venv/
 release/
-.vscode/extensions.json
 /compile_commands.json
 src/mesh/raspihttp/certificate.pem
 src/mesh/raspihttp/private_key.pem
