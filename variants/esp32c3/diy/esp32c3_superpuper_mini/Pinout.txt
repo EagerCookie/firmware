@@ -1,0 +1,166 @@
+ESP32-C3 SuperMini + LoRa (без PA и с PA/LNA типа E22-400M30S): карта пинов и правила разводки
+===========================================================================================
+
+1. ОБЗОР ВЫВОДОВ ESP32-C3 SUPERMINI
+-----------------------------------
+На гребенке платы выведено 13 GPIO: GPIO0..GPIO10, GPIO20, GPIO21.
+- GPIO11..GPIO17: внутренняя SPI Flash (не выведены, использовать нельзя).
+- GPIO18, GPIO19: встроенный USB-Serial/JTAG (D-, D+) при ARDUINO_USB_MODE=1 и ARDUINO_USB_CDC_ON_BOOT=1.
+
+
+2. ГИБКОСТЬ МАРШРУТИЗАЦИИ (GPIO MATRIX vs IO MUX)
+-------------------------------------------------
+Свободно перемещаются на любой из 13 GPIO (через внутреннюю GPIO Matrix):
+- Шина SPI (SCK, MISO, MOSI, CS):
+  Через GPIO Matrix предел частоты 40 МГц (прямой IO MUX: GPIO2/4/5/6/7/10 - до 80 МГц).
+  Для LoRa в Meshtastic используется 4 МГц (до 10-16 МГц по даташитам) - разводка SPI
+  через GPIO Matrix полностью эквивалентна и не ограничивает работу радио.
+- Шина I2C (SDA, SCL), UART (RX, TX), управляющие/IRQ пины модема
+  (DIO0, DIO1, BUSY, RESET, RXEN, TXEN), кнопки, светодиоды.
+
+Жестко привязаны к конкретным пинам (НЕ переносятся мультиплексором):
+- АЦП (BATTERY_PIN): только GPIO0..GPIO4 (ADC1_CH0..CH4).
+  * GPIO5 относится к ADC2_CH0 (конфликт с Wi-Fi, не рекомендуется).
+  * GPIO6..GPIO10, GPIO20, GPIO21 не имеют АЦП вообще.
+  * Макс. напряжение на GPIO: 3.3V (abs max 3.6V); линейный предел АЦП ESP32-C3 при
+    ADC_ATTEN_DB_12 составляет ~2.5V (выше ~2.5-2.8V шкала упирается в 4095).
+- Пробуждение из Deep Sleep по уровню пина (RTC GPIO): только GPIO0..GPIO5.
+  (Из Light Sleep может будить любой GPIO.)
+- USB Type-C (CDC): строго GPIO18 / GPIO19.
+
+Ограничения strapping-пинов и UART0 при загрузке:
+- GPIO9 (strapping + кнопка BOOT на плате): внутренняя подтяжка вверх. При сбросе/старте
+  должен быть HIGH для обычной загрузки из SPI Flash (LOW = режим прошивки Download).
+  Нельзя подключать цепи с pull-down или BUSY. Допустим под I2C_SCL (с pull-up),
+  кнопку или CS (с внешней подтяжкой 10 кОм к 3.3V).
+- GPIO8 (strapping + синий LED active-LOW к +3.3V): при входе в Download должен быть HIGH.
+  Удобен под I2C_SDA (внешняя подтяжка вверх помогает надежному старту).
+- GPIO2 (strapping): при сбросе должен оставаться HIGH или свободным (не тянуть к GND
+  внешними делителями/нагрузками).
+- GPIO21 (U0TXD): при включении питания ROM-загрузчик кратковременно выводит boot-лог.
+  Нельзя вешать сюда TXEN, RXEN или RESET (усилитель или сброс сработают на старте).
+  Допустимо вешать LORA_MOSI или LORA_SCK при наличии внешней подтяжки 10 кОм на LORA_CS
+  (пока CS=HIGH, радиочип игнорирует шину SPI) либо использовать под UART TX (GPS).
+
+
+3. ТЕКУЩАЯ РАСПИНОВКА (SX1278 БЕЗ УСИЛИТЕЛЯ, esp32c3_superpuper_mini)
+----------------------------------------------------------------------
+Источники: pins_arduino.h, variant.h, platformio.ini
+
+  GPIO0   -> LORA_DIO0         (IRQ модема, не strapping, RTC)
+  GPIO1   -> BATTERY_PIN       (PIN_BATTERY_ADC, ADC1_CH1, ADC_MULTIPLIER=2.0, делитель 100k+100k)
+  GPIO2   -> СВОБОДЕН          (резерв; strapping pin - не тянуть к GND при сбросе)
+  GPIO3   -> EXT_PWR_DETECT    (PIN_EXT_PWR_DETECT, INPUT, активный HIGH, делитель от 5V VBUS 100k+150k -> 3.0V)
+  GPIO4   -> LORA_SCK          (SPI SCK)
+  GPIO5   -> LORA_MISO         (SPI MISO)
+  GPIO6   -> LORA_MOSI         (SPI MOSI)
+  GPIO7   -> LORA_CS           (SPI NSS)
+  GPIO8   -> I2C_SDA           (strapping + встроенный синий LED; Wire.begin(8, 9) запускается в main.cpp)
+  GPIO9   -> I2C_SCL           (strapping + кнопка BOOT; BUTTON_PIN отключен)
+  GPIO10  -> LORA_RESET        (активный LOW сброс SX1278)
+  GPIO20  -> RX (UART0)        (условно свободен при ARDUINO_USB_CDC_ON_BOOT=1 и HAS_GPS 0)
+  GPIO21  -> TX (UART0)        (условно свободен при ARDUINO_USB_CDC_ON_BOOT=1 и HAS_GPS 0; ROM-лог при старте)
+
+Итого свободных пинов на текущей плате:
+- 1 полностью свободен (GPIO2).
+- +2 условно свободны при USB CDC и без GPS (GPIO20, GPIO21).
+- +2 освобождаются, если не нужен I2C и добавить -D MESHTASTIC_EXCLUDE_I2C=1 (GPIO8, GPIO9).
+
+
+4. КАК РАБОТАЮТ LORA_RXEN И LORA_TXEN (МОДУЛИ С PA/LNA)
+-------------------------------------------------------
+В модулях с усилителями мощности (PA на TX и LNA на RX, например E22-400M30S, E32-400M33S)
+пины RXEN и TXEN переключают ВЧ-тракт и питание каскадов (оба активны по HIGH):
+
+  RXEN | TXEN | Режим
+  -----+------+----------------------------------------------------------
+   1   |  0   | Прием (RX): включен LNA, антенна подключена к приемнику
+   0   |  1   | Передача (TX): включен PA, антенна подключена к выходу PA
+   0   |  0   | Сон / ожидание: оба усилителя отключены
+   1   |  1   | ЗАПРЕЩЕНО: одновременное включение PA и LNA может сжечь тракт
+
+В прошивке Meshtastic:
+- Макросы LORA_RXEN / LORA_TXEN сами по себе лишь регистрируют пины в isRadioPin().
+  Драйверы реально используют алиасы:
+  * для SX127x (USE_RF95): RF95_RXEN / RF95_TXEN (src/mesh/RF95Interface.cpp);
+  * для SX126x (USE_SX1262 / USE_SX1268): SX126X_RXEN / SX126X_TXEN (src/mesh/SX126xInterface.cpp).
+
+Разница SX126X_DIO2_AS_RF_SWITCH vs отдельный GPIO под SX126X_TXEN (для SX1262/SX1268):
+- SX126X_DIO2_AS_RF_SWITCH (+ перемычка DIO2 <-> TXEN на модуле E22, SX126X_TXEN RADIOLIB_NC):
+  * Сам радиочип SX126x аппаратно поднимает DIO2=HIGH строго на время передачи TX.
+  * Экономит 1 GPIO микроконтроллера, исключает зависимость таймингов от FreeRTOS и
+    защищает PA от ложного включения при старте/сбросе ESP32.
+- Отдельный GPIO (SX126X_TXEN <pin>, без SX126X_DIO2_AS_RF_SWITCH):
+  * Перемычка на модуле не нужна, пины переключает сам ESP32 через RadioLib
+    (IDLE: 0/0, RX: RXEN=1/TXEN=0, TX: RXEN=0/TXEN=1).
+  * Расходует на 1 GPIO больше и требует осторожного выбора пина (без ROM-лога на старте).
+- Нельзя включать оба способа одновременно на одну цепь (конфликт выходов DIO2 и ESP32).
+- Отдельный пин SX126X_RXEN от ESP32 нужен в обоих вариантах.
+
+
+5. ОПТИМАЛЬНАЯ КАРТА 13 ПИНОВ ДЛЯ ESP32-C3 SUPERMINI + E22-400M30S (SX1268 + 1W PA/LNA)
+---------------------------------------------------------------------------------------
+Схема ниже максимально совместима с текущей разводкой esp32c3_superpuper_mini (совпадают
+АКБ/питание, SCK, MISO, CS, RESET, IRQ), поэтому позволяет сделать универсальную PCB
+под оба типа модулей. Используется режим DIO2 <-> TXEN (SX126X_DIO2_AS_RF_SWITCH).
+
+Вариант А: с шиной I2C (OLED / датчики) + защита от ROM-глитча на старте (рекомендуемый)
+  GPIO0   -> LORA_DIO1         (IRQ модема, не strapping, RTC)
+  GPIO1   -> BATTERY_PIN       (ADC1_CH1, делитель 100k+100k)
+  GPIO2   -> СВОБОДЕН          (резерв; strapping pin)
+  GPIO3   -> EXT_PWR_DETECT    (INPUT, активный HIGH, делитель от 5V VBUS 100k+150k)
+  GPIO4   -> LORA_SCK          (SPI SCK)
+  GPIO5   -> LORA_MISO         (SPI MISO)
+  GPIO6   -> LORA_RXEN         (чистый не-strapping пин, без ROM-лога на старте)
+  GPIO7   -> LORA_CS           (SPI NSS + внешний резистор 10 кОм на +3.3V!)
+  GPIO8   -> I2C_SDA           (strapping + встроенный синий LED к +3.3V)
+  GPIO9   -> I2C_SCL           (strapping + кнопка BOOT к +3.3V)
+  GPIO10  -> LORA_RESET        (активный LOW сброс SX1268)
+  GPIO20  -> LORA_BUSY         (цифровой вход от SX1268, ROM его не дергает)
+  GPIO21  -> LORA_MOSI         (SPI MOSI; при CS=HIGH с подтяжкой 10к ROM-лог игнорируется модемом)
+
+Итого: занято 12 пинов (8 радио + 2 питание + 2 I2C), 1 пин (GPIO2) полностью свободен.
+Если I2C не нужен (-D MESHTASTIC_EXCLUDE_I2C=1), свободны 3 пина (GPIO2, GPIO8, GPIO9).
+
+Вариант Б: без I2C (-D MESHTASTIC_EXCLUDE_I2C=1), но с аппаратным UART GPS на GPIO20/21
+  GPIO6   -> LORA_MOSI         (возвращается на GPIO6)
+  GPIO8   -> LORA_BUSY         (вход от SX1268; подтяжка синего LED на +3.3V старту не мешает)
+  GPIO2   -> LORA_RXEN         (не ставить внешний pull-down; при необходимости pull-up 10 кОм)
+  GPIO9   -> BUTTON_PIN        (кнопка BOOT)
+  GPIO20  -> GPS_RX_PIN        (или TX в зависимости от разводки к GPS)
+  GPIO21  -> GPS_TX_PIN
+  (Остальные пины: GPIO0=DIO1, GPIO1=BATTERY_PIN, GPIO3=EXT_PWR_DETECT, GPIO4=SCK, GPIO5=MISO, GPIO7=CS, GPIO10=RESET.)
+
+Пример макросов variant.h для Варианта А (E22-400M30S):
+  #define USE_SX1268
+  #define LORA_CS 7
+  #define LORA_SCK 4
+  #define LORA_MISO 5
+  #define LORA_MOSI 21
+  #define LORA_RESET 10
+  #define LORA_DIO0 RADIOLIB_NC
+  #define LORA_DIO1 0
+  #define LORA_BUSY 20
+  #define LORA_RXEN 6
+  #define LORA_TXEN RADIOLIB_NC
+
+  #define SX126X_CS LORA_CS
+  #define SX126X_DIO1 LORA_DIO1
+  #define SX126X_BUSY LORA_BUSY
+  #define SX126X_RESET LORA_RESET
+  #define SX126X_RXEN LORA_RXEN
+  #define SX126X_TXEN LORA_TXEN
+  #define SX126X_DIO2_AS_RF_SWITCH       // перемычка DIO2 <-> TXEN на модуле E22
+  #define SX126X_DIO3_TCXO_VOLTAGE 1.8
+  #define TCXO_OPTIONAL
+
+  #define SX126X_MAX_POWER 22            // макс. выход самого чипа SX1268 (вход PA)
+  #define TX_GAIN_LORA 8                 // учитывать усиление PA при расчете мощности и лимитов региона
+
+Обязательные требования к питанию и ВЧ-части PCB для E22-400M30S:
+- Питание VCC модуля E22: отдельная линия 5.0V с током до 700 мА в импульсе и блокировочными
+  конденсаторами 10 мкФ + 0.1 мкФ у ног VCC (не питать от 3.3V стабилизатора SuperMini).
+- Логические линии SPI/управления: строго 3.3V.
+- Внешняя подтяжка 10 кОм от LORA_CS (GPIO7) к +3.3V.
+- Не включать передачу без антенны или нагрузки 50 Ом; при тестировании рядом двух нод
+  снижать мощность TX (у LNA есть риск перегрузки/пробоя сильным сигналом вплотную).
